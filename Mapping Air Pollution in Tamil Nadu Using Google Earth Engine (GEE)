@@ -1,0 +1,104 @@
+🚨 Mapping Air Pollution in Tamil Nadu Using Google Earth Engine (GEE) 🌍
+
+As part of my recent learning through the ISRO course on Geospatial Technology for Modelling of Urban Environment, I was inspired to apply these concepts in a practical project.
+
+Using the COPERNICUS/S5P/NRTI/L3_NO2 dataset in Google Earth Engine, I created this NO₂ pollution map of Tamil Nadu, identifying areas with high nitrogen dioxide levels.
+
+📍 Key NO₂ Hotspots: 
+- Chennai – Urban emissions & vehicle congestion 
+- Neyveli – Mining & thermal power plants 
+
+- Salem – Industrial and urban mix 
+- Additional regions also show notable NO₂ concentrations, emphasizing the need for broader environmental focus.
+
+🛰️ This project demonstrates how remote sensing and geospatial technology can support urban environmental analysis and decision-making for air quality management.
+
+/**** Start of imports. If edited, may not auto-convert in the playground. ****/
+var tamilnadu = ee.FeatureCollection("projects/ee-ameenarazi0919/assets/TAMILNADU_STATE_BDY");
+/***** End of imports. If edited, may not auto-convert in the playground. *****/
+
+// Load Sentinel-5P NO₂ ImageCollection
+var collection = ee.ImageCollection('COPERNICUS/S5P/NRTI/L3_NO2')
+  .select('NO2_column_number_density')
+  .filterDate('2019-06-01', '2019-06-06')
+  .filterBounds(tamilnadu);
+
+// Visualization parameters
+var band_viz = {
+  min: 0,
+  max: 0.0002,
+  palette: ['black', 'blue', 'purple', 'cyan', 'green', 'yellow', 'red']
+};
+
+// Center map on Tamil Nadu
+Map.setCenter(78.6569, 11.1271, 6);
+
+// Visualize mean NO₂ for the selected period
+var meanNO2 = collection.mean().clip(tamilnadu);
+Map.addLayer(meanNO2, band_viz, 'Mean NO₂ (Jun 1–6, 2019)');
+
+// Create visualized daily NO2 images for animation (fixed metadata issue)
+var dailyVis = ee.ImageCollection(
+  ee.List.sequence(0, collection.size().subtract(1)).map(function(i) {
+    var img = ee.Image(collection.toList(collection.size()).get(i));
+    var time = img.get('system:time_start');
+    var date = ee.Date(time).format('YYYY-MM-dd');
+    
+    return img.clip(tamilnadu)
+              .visualize(band_viz)
+              .set({
+                'system:time_start': time,
+                'label': date
+              });
+  })
+);
+
+
+// Ensure tamilnadu is a Geometry and apply transform
+var tn_region = tamilnadu.geometry().transform('EPSG:4326', 0.01);  // ~1km tolerance
+
+// Add animation (using UI thumbnail)
+var animation = ui.Thumbnail({
+  image: dailyVis,
+  params: {
+    dimensions: 600,
+    region: tn_region,  // use transformed geometry
+    framesPerSecond: 2
+  },
+  style: {position: 'bottom-left', width: '480px'}
+});
+print('\uD83C\uDF00 NO\u2082 Animation (Jun 1\u20136, 2019):');
+
+
+
+// ========== Time Series Chart ========== //
+var chart = ui.Chart.image.series({
+  imageCollection: collection,
+  region: tamilnadu,
+  reducer: ee.Reducer.mean(),
+  scale: 1113,  // ~10 km, native Sentinel-5P resolution
+  xProperty: 'system:time_start'
+}).setOptions({
+  title: 'NO₂ Time Series over Tamil Nadu (June 2019)',
+  vAxis: {title: 'NO₂ Column Density (mol/m²)'},
+  hAxis: {title: 'Date'},
+  lineWidth: 2,
+  pointSize: 5
+});
+print(chart);
+
+// ========== Export Daily NO₂ Images ========== //
+var stackedNO2 = collection.map(function(img) {
+  var date = ee.Date(img.get('system:time_start')).format('YYYYMMdd');
+  return img.rename(date);
+}).toBands();
+
+Export.image.toDrive({
+  image: stackedNO2.clip(tamilnadu),
+  description: 'NO2_June_2019_TamilNadu',
+  folder: 'GEE_Exports',
+  fileNamePrefix: 'NO2_Stack_TN_201906',
+  region: tamilnadu.geometry().transform('EPSG:4326', 0.002),  // ✅ fix: use .geometry() before .transform()
+  scale: 1113,
+  maxPixels: 1e13
+});
